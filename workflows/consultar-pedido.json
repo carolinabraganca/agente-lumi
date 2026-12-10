@@ -1,0 +1,335 @@
+{
+  "name": "Lumi | Consultar pedido",
+  "nodes": [
+    {
+      "name": "Recebe dados do pedido",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "numero_pedido",
+              "type": "string"
+            },
+            {
+              "name": "email",
+              "type": "string"
+            },
+            {
+              "name": "session_id",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Normalizar e validar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Padroniza o que o cliente digitou: 'pl 10001', 'PL10001' e ' PL-10001 ' viram 'PL-10001'.\nconst e = $input.first().json;\nconst numero = String(e.numero_pedido || '')\n  .trim().toUpperCase().replace(/\\s+/g, '').replace(/^PL-?(\\d)/, 'PL-$1');\nconst email = String(e.email || '').trim().toLowerCase();\n\nconst formato_ok = /^PL-\\d{5}$/.test(numero) && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n\nreturn [{ json: { numero, email, session_id: String(e.session_id || 'sem-sessao'), formato_ok } }];"
+      }
+    },
+    {
+      "name": "Formato válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "formato-ok",
+              "leftValue": "={{ $json.formato_ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Consultar pedido na API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        180
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "supabaseApi": {
+          "id": "i3r4VHp9CKxOZeO3",
+          "name": "Supabase account 2"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://SEU-PROJETO.supabase.co/rest/v1/rpc/consultar_pedido",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_numero: $json.numero, p_email: $json.email }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "name": "Classificar resultado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Com 'Always Output Data' ligado, uma resposta vazia vira 1 item vazio.\n// Por isso o teste é se veio numero_pedido, e não se veio algum item.\nconst r = $input.first().json;\nconst encontrado = Boolean(r.numero_pedido);\nreturn [{ json: { sucesso: encontrado, motivo: encontrado ? 'encontrado' : 'nao_confere', pedido: encontrado ? r : null } }];"
+      }
+    },
+    {
+      "name": "Marcar erro de sistema",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { sucesso: false, motivo: 'erro_sistema', pedido: null, detalhe: String($input.first().json.error?.message || $input.first().json.error || 'falha na API') } }];"
+      }
+    },
+    {
+      "name": "Marcar formato inválido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        500
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { sucesso: false, motivo: 'formato_invalido', pedido: null } }];"
+      }
+    },
+    {
+      "name": "Resultado da consulta",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1160,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Registrar consulta",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1380,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "pRmKEElghDQOr8Tc",
+          "name": "Postgres - Lumi"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Registra a tentativa, guarda pedido e loja na conversa (só se encontrou)\n-- e devolve quantas vezes os dados não conferiram nesta conversa.\nwith nova as (\n  insert into public.consultas_pedido (session_id, numero_informado, sucesso, motivo)\n  values ($1, nullif($2, ''), $3::boolean, $4)\n  returning 1\n), sessao as (\n  insert into public.atendimentos (session_id, numero_pedido, vendedor_id)\n  select $1, $2, nullif($5, '') where $3::boolean\n  on conflict (session_id) do update\n    set numero_pedido = excluded.numero_pedido, vendedor_id = excluded.vendedor_id\n  returning 1\n)\nselect (select count(*) from public.consultas_pedido where session_id = $1 and motivo = 'nao_confere')\n       + case when $4 = 'nao_confere' then 1 else 0 end as falhas,\n       (select count(*) from nova) + (select count(*) from sessao) as gravados;",
+        "options": {
+          "queryReplacement": "={{ [ $('Normalizar e validar').first().json.session_id, $('Normalizar e validar').first().json.numero, String($json.sucesso), $json.motivo, $json.pedido?.vendedor_id || '' ] }}"
+        }
+      }
+    },
+    {
+      "name": "Montar resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Resposta padrão para o agente: sempre success + message, como no modelo da professora.\nconst r = $('Resultado da consulta').first().json;\nconst falhas = Number($json.falhas || 0);\nconst LIMITE_FALHAS = 2;\n// E-mail mascarado pronto, para a IA só repetir (ela errava o formato quando mascarava sozinha).\nconst mascarar = (e) => { const [u, dom] = String(e).split('@'); return u && dom ? u.slice(0, 2) + '•••@' + dom : ''; };\nconst email_mascarado = mascarar($('Normalizar e validar').first().json.email);\n\nconst nomesStatus = {\n  em_separacao: 'em separação',\n  em_transito: 'em trânsito',\n  atrasado: 'atrasado',\n  entregue: 'entregue',\n  extraviado: 'extraviado'\n};\n\nif (r.sucesso) {\n  const p = r.pedido;\n  const orientacao = {\n    atrasado: 'Pedido atrasado: informe o status e passe o atendimento para a equipe humana.',\n    extraviado: 'Pedido extraviado: informe o status e passe o atendimento para a equipe humana.'\n  }[p.status] || null;\n  return [{ json: {\n    success: true,\n    message: 'Pedido encontrado.',\n    email_mascarado,\n    pedido: {\n      numero: p.numero_pedido,\n      cliente: p.nome_cliente,\n      loja: p.vendedor_nome,\n      produto: p.produto,\n      envio: p.origem_estoque === 'plataforma' ? 'Entrega Lumi' : 'Envio pela loja',\n      destino_uf: p.uf_destino,\n      area_remota: p.area_remota,\n      data_compra: p.data_compra,\n      prazo_entrega: p.prazo_entrega,\n      data_entrega: p.data_entrega,\n      status: nomesStatus[p.status] || p.status,\n      transportadora: p.transportadora,\n      codigo_rastreio: p.codigo_rastreio,\n      // Contas de dias feitas pelo banco (a IA erra conta de datas). Use estes números para prazos.\n      hoje: p.hoje,\n      dias_desde_compra: p.dias_desde_compra,\n      dias_desde_entrega: p.dias_desde_entrega,\n      dias_ate_o_prazo_de_entrega: p.data_entrega ? null : p.dias_ate_prazo\n    },\n    orientacao\n  } }];\n}\n\nif (r.motivo === 'erro_sistema') {\n  return [{ json: { success: false, message: 'A consulta de pedidos está indisponível no momento. Peça desculpas e passe o atendimento para a equipe humana.', transferir: true } }];\n}\n\nif (r.motivo === 'formato_invalido') {\n  return [{ json: { success: false, message: 'Dados em formato inválido. O número do pedido tem o formato PL-12345 e o email precisa ser completo. Peça para o cliente conferir.', transferir: false } }];\n}\n\n// nao_confere: mesma mensagem para pedido inexistente e email errado (LGPD)\nconst restantes = Math.max(LIMITE_FALHAS - falhas, 0);\nreturn [{ json: {\n  success: false,\n  message: restantes > 0\n    ? 'Nenhum pedido encontrado com esse número e email. Peça para o cliente conferir os 2 dados. Não diga qual dos 2 está errado.'\n    : 'Os dados não conferiram em 2 tentativas. Passe o atendimento para a equipe humana.',\n  tentativas_restantes: restantes,\n  transferir: restantes === 0\n} }];"
+      }
+    },
+    {
+      "name": "Nota - o que este subfluxo faz",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -160
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 300,
+        "color": 4,
+        "content": "## Consultar pedido (ferramenta do agente)\nO agente chama este subfluxo quando o cliente informa número do pedido e email.\n\n- **Recebe dados do pedido**: número e email vêm do agente; `session_id` vem do fluxo principal, sem passar pelo modelo.\n- **Normalizar e validar**: padroniza o número (PL-12345) e o email antes de consultar.\n- **Consultar pedido na API**: chama a função `consultar_pedido` pela API REST do Supabase. A própria função só devolve o pedido se número e email conferem, e nunca devolve email nem valor."
+      }
+    },
+    {
+      "name": "Nota - resposta",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        -160
+      ],
+      "parameters": {
+        "width": 680,
+        "height": 300,
+        "color": 5,
+        "content": "## Registro e resposta\n- 3 caminhos chegam em **Resultado da consulta**: encontrado ou não confere, erro da API e formato inválido.\n- **Registrar consulta**: grava a tentativa (sem o email) e, se encontrou, guarda pedido e loja na conversa. A busca de políticas vai ler a loja daqui.\n- **Montar resposta**: devolve `success` + `message`. Pedido atrasado ou extraviado vem com orientação de passar para humano. Depois de 2 tentativas sem conferir, pede transferência."
+      }
+    }
+  ],
+  "connections": {
+    "Recebe dados do pedido": {
+      "main": [
+        [
+          {
+            "node": "Normalizar e validar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar e validar": {
+      "main": [
+        [
+          {
+            "node": "Formato válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formato válido?": {
+      "main": [
+        [
+          {
+            "node": "Consultar pedido na API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar formato inválido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar pedido na API": {
+      "main": [
+        [
+          {
+            "node": "Classificar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar erro de sistema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classificar resultado": {
+      "main": [
+        [
+          {
+            "node": "Resultado da consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar erro de sistema": {
+      "main": [
+        [
+          {
+            "node": "Resultado da consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar formato inválido": {
+      "main": [
+        [
+          {
+            "node": "Resultado da consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resultado da consulta": {
+      "main": [
+        [
+          {
+            "node": "Registrar consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar consulta": {
+      "main": [
+        [
+          {
+            "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

@@ -1,0 +1,335 @@
+{
+  "name": "Lumi | Passar para humano",
+  "nodes": [
+    {
+      "name": "Recebe pedido de transferência",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "session_id",
+              "type": "string"
+            },
+            {
+              "name": "motivo",
+              "type": "string"
+            },
+            {
+              "name": "resumo",
+              "type": "string"
+            },
+            {
+              "name": "email_contato",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Validar motivo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// O modelo escolhe o motivo, mas só aceitamos os motivos da lista.\n// Qualquer outro valor vira 'outro', para o registro não ficar bagunçado.\nconst MOTIVOS = {\n  sem_resposta_na_base: 'Resposta não está na base',\n  pedido_atrasado: 'Pedido atrasado',\n  pedido_extraviado: 'Pedido extraviado',\n  reembolso_ou_cancelamento: 'Pedido de reembolso ou cancelamento',\n  insatisfacao_ou_reclamacao: 'Cliente irritado ou ameaçando reclamar em órgão de defesa do consumidor',\n  pedido_de_acao: 'Cliente pediu uma ação (troca, devolução, mudança no pedido)',\n  falha_identificacao: 'Número do pedido e email não conferiram em 2 tentativas',\n  fora_do_escopo: 'Assunto fora do escopo do atendimento',\n  erro_sistema: 'Falha em sistema durante o atendimento',\n  cobranca_nao_reconhecida: 'Cobrança não reconhecida ou suspeita de fraude',\n  risco_seguranca: 'Produto causou dano ou risco à segurança',\n  dados_pessoais: 'Problema com dados pessoais (LGPD)',\n  outro: 'Outro motivo'\n};\n\n// Casos urgentes também entram só na fila, mas o robô indica onde resolver mais rápido.\n// A Lumi é fictícia: caminhos do site e telefone inventados para o portfólio.\nconst CAMINHO_URGENTE = {\n  pedido_extraviado: 'Minha conta > Meus pedidos > escolher o pedido > Relatar problema',\n  cobranca_nao_reconhecida: 'Minha conta > Pagamentos > Contestar cobrança',\n  risco_seguranca: 'Minha conta > Meus pedidos > escolher o pedido > Relatar problema > Risco à segurança',\n  dados_pessoais: 'Minha conta > Privacidade > Solicitações sobre meus dados'\n};\nconst CENTRAL = '0800 000 5864 (número fictício), de segunda a sexta, das 8h às 20h';\n\nconst e = $input.first().json;\nconst motivo = MOTIVOS[e.motivo] ? e.motivo : 'outro';\nconst resumo = String(e.resumo || 'Sem resumo').slice(0, 1500);\n// E-mail informado pela cliente no chat. Se vier fora do formato, é ignorado.\nconst emailBruto = String(e.email_contato || '').trim().toLowerCase();\nconst email_contato = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(emailBruto) ? emailBruto : '';\nreturn [{ json: {\n  session_id: String(e.session_id || 'sem-sessao'),\n  motivo, motivo_texto: MOTIVOS[motivo], resumo, email_contato,\n  caminho_site: CAMINHO_URGENTE[motivo] || null,\n  central: CAMINHO_URGENTE[motivo] ? CENTRAL : null\n} }];"
+      }
+    },
+    {
+      "name": "Registrar transferência",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "pRmKEElghDQOr8Tc",
+          "name": "Postgres - Lumi"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Marca a conversa como transferida (o robô para de responder) e põe o caso na fila.\n-- E-mail de contato: o que a cliente informou no chat; se não veio, o do pedido conferido.\n-- O e-mail do pedido vem do banco, nunca da IA.\nwith antes as (\n  select status, notificado from public.atendimentos where session_id = $1\n), email_pedido as (\n  select p.email_cliente from public.atendimentos a\n  join public.pedidos p on p.numero_pedido = a.numero_pedido\n  where a.session_id = $1\n), registro as (\n  insert into public.atendimentos (session_id, status, motivo, resumo, transferido_em, email_contato, fila_status)\n  values ($1, 'transferido', $2, $3, now(), coalesce(nullif($4, ''), (select email_cliente from email_pedido)), 'aguardando')\n  on conflict (session_id) do update\n    set status = 'transferido',\n        -- se já estava transferida, mantém o motivo e o resumo originais\n        motivo = case when public.atendimentos.status = 'transferido' then public.atendimentos.motivo else excluded.motivo end,\n        resumo = case when public.atendimentos.status = 'transferido' then public.atendimentos.resumo else excluded.resumo end,\n        transferido_em = coalesce(public.atendimentos.transferido_em, now()),\n        -- se ainda não tinha e-mail de contato, aceita o novo\n        email_contato = coalesce(public.atendimentos.email_contato, excluded.email_contato),\n        fila_status = coalesce(public.atendimentos.fila_status, 'aguardando')\n  returning id, numero_pedido, vendedor_id, transferido_em, email_contato\n)\nselect r.id, r.numero_pedido, v.nome as loja,\n       split_part(coalesce(p.nome_cliente, ''), ' ', 1) as primeiro_nome,\n       coalesce(r.email_contato, '') as email_destino,\n       to_char(r.transferido_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') as transferido_em,\n       coalesce((select status from antes), 'novo') as status_anterior,\n       coalesce((select notificado from antes), false) as rascunho_anterior\nfrom registro r\nleft join public.vendedores v on v.id = r.vendedor_id\nleft join public.pedidos p on p.numero_pedido = r.numero_pedido;",
+        "options": {
+          "queryReplacement": "={{ [ $json.session_id, $json.motivo, $json.resumo, $json.email_contato ] }}"
+        }
+      }
+    },
+    {
+      "name": "Pular rascunho?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ja-tem-rascunho",
+              "leftValue": "={{ $json.rascunho_anterior }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "sem-email",
+              "leftValue": "={{ $json.email_destino }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Montar email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        400
+      ],
+      "parameters": {
+        "jsCode": "// E-mail para a CLIENTE, com o resumo do que ela já contou: ela não precisa repetir nada.\n// O resumo vem do modelo: escapamos o HTML para o texto não quebrar nem injetar link no e-mail.\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst d = $('Validar motivo').first().json;\nconst r = $('Registrar transferência').first().json;\nconst saudacao = r.primeiro_nome ? 'Olá, ' + esc(r.primeiro_nome) + '.' : 'Olá.';\nconst sobre = r.numero_pedido ? ' sobre o pedido ' + esc(r.numero_pedido) + (r.loja ? ' (' + esc(r.loja) + ')' : '') : '';\nconst assunto = r.numero_pedido ? 'Lumi | Sua solicitação sobre o pedido ' + r.numero_pedido : 'Lumi | Sua solicitação';\nconst urgente = d.caminho_site\n  ? '<p>Se preferir resolver mais rápido, use o site em <b>' + esc(d.caminho_site) + '</b> ou ligue para a nossa central: ' + esc(d.central) + '.</p>'\n  : '';\nconst html = '<p>' + saudacao + '</p>' +\n  '<p>Recebemos a sua solicitação' + sobre + '. Este é o resumo do que você nos contou no chat:</p>' +\n  '<blockquote>' + esc(d.resumo).replace(/\\n/g, '<br>') + '</blockquote>' +\n  '<p>Tem mais alguma informação que você queira acrescentar? É só responder este e-mail. Se estiver tudo certo, nossa equipe já segue com o seu caso.</p>' +\n  urgente +\n  '<p>Equipe de atendimento Lumi</p>';\nreturn [{ json: { para: r.email_destino, assunto, html } }];"
+      }
+    },
+    {
+      "name": "Criar rascunho",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        400
+      ],
+      "webhookId": "b7d1c3e2-5a4f-4c8e-9f1a-2d3b4c5e6f70",
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "LSwJuzrlngaebvV1",
+          "name": "Gmail account"
+        }
+      },
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.assunto }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "sendTo": "={{ $json.para }}"
+        }
+      }
+    },
+    {
+      "name": "Marcar rascunho criado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        320
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "pRmKEElghDQOr8Tc",
+          "name": "Postgres - Lumi"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update public.atendimentos set notificado = true where session_id = $1 returning notificado;",
+        "options": {
+          "queryReplacement": "={{ [ $('Validar motivo').first().json.session_id ] }}"
+        }
+      }
+    },
+    {
+      "name": "Rascunho falhou",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        500
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Montar resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// O caso vale mesmo se o rascunho falhar: ele já está na fila do banco (notificado = false).\nconst d = $('Validar motivo').first().json;\nconst r = $('Registrar transferência').first().json;\nconst rascunhoCriado = $prevNode.name === 'Marcar rascunho criado';\nconst mascarar = (e) => { const [u, dom] = String(e).split('@'); return u && dom ? u.slice(0, 2) + '•••@' + dom : ''; };\nconst urgente = d.caminho_site\n  ? ' Como é um caso urgente, informe também que ele pode resolver mais rápido pelo site, em ' + d.caminho_site + ', ou ligando para a central: ' + d.central + '.'\n  : '';\n\nif (!r.email_destino) {\n  return [{ json: {\n    success: false,\n    message: 'O caso entrou na fila, mas falta um e-mail de contato. Peça ao cliente o e-mail para a equipe responder e chame esta ferramenta de novo com email_contato preenchido.',\n    rascunho_criado: false\n  } }];\n}\n\nreturn [{ json: {\n  success: true,\n  message: 'Caso registrado na fila da equipe humana. Avise o cliente que a equipe vai responder por e-mail em até 1 dia útil, no endereço ' + mascarar(r.email_destino) + ', já com o resumo do que ele contou, então ele não precisa repetir nada.' + urgente + ' Se o cliente escrever de novo nesta conversa, diga que o caso já está com a equipe e que a resposta chega por e-mail.',\n  ja_estava_transferido: r.status_anterior === 'transferido',\n  rascunho_criado: rascunhoCriado\n} }];"
+      }
+    },
+    {
+      "name": "Nota - o que este subfluxo faz",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -140
+      ],
+      "parameters": {
+        "width": 860,
+        "height": 300,
+        "color": 4,
+        "content": "## Passar para humano (ferramenta do agente)\nO agente chama este subfluxo quando um dos critérios de transferência acontece.\n\n- **Recebe pedido de transferência**: `session_id` vem do fluxo principal; `motivo` e `resumo` vêm do agente.\n- **Validar motivo**: aceita só motivos da lista. Os outros viram \"outro\".\n- **Registrar transferência**: marca a conversa como transferida e põe o caso na fila (fila_status = aguardando) na tabela `atendimentos`. O fluxo principal confere essa marca antes de chamar o agente, então o robô para de responder e a equipe assume.\n- **Pular rascunho?**: pula o e-mail se a conversa já tem rascunho ou se não há e-mail de contato."
+      }
+    },
+    {
+      "name": "Nota - aviso",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        860,
+        -140
+      ],
+      "parameters": {
+        "width": 820,
+        "height": 300,
+        "color": 5,
+        "content": "## Rascunho para a cliente\n- **Montar email**: e-mail para a cliente com o resumo do que ela contou no chat e a pergunta \"tem mais alguma informação?\". Nos casos urgentes, inclui o caminho no site e o telefone da central.\n- **Criar rascunho**: cria um rascunho no Gmail. Um humano revisa e envia: a IA nunca manda e-mail sozinha. Se falhar, o caso continua na fila com notificado = false.\n- **Montar resposta**: diz ao agente para avisar que a resposta chega por e-mail em até 1 dia útil."
+      }
+    }
+  ],
+  "connections": {
+    "Recebe pedido de transferência": {
+      "main": [
+        [
+          {
+            "node": "Validar motivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar motivo": {
+      "main": [
+        [
+          {
+            "node": "Registrar transferência",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar transferência": {
+      "main": [
+        [
+          {
+            "node": "Pular rascunho?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar email": {
+      "main": [
+        [
+          {
+            "node": "Criar rascunho",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pular rascunho?": {
+      "main": [
+        [
+          {
+            "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Montar email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Criar rascunho": {
+      "main": [
+        [
+          {
+            "node": "Marcar rascunho criado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rascunho falhou",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar rascunho criado": {
+      "main": [
+        [
+          {
+            "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rascunho falhou": {
+      "main": [
+        [
+          {
+            "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}
