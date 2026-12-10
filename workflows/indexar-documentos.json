@@ -1,0 +1,169 @@
+{
+  "name": "Lumi | Indexar documentos",
+  "nodes": [
+    {
+      "name": "Executar indexação",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 300],
+      "parameters": {}
+    },
+    {
+      "name": "Limpar trechos antigos",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [240, 300],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "pRmKEElghDQOr8Tc", "name": "Postgres - Lumi" } },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- 1. Documento que saiu da fonte: apaga os trechos e o controle\ndelete from public.documentos\nwhere metadata->>'documento_id' not in (select documento_id from public.documentos_fonte);\n\ndelete from public.documentos_indice\nwhere documento_id not in (select documento_id from public.documentos_fonte);\n\n-- 2. Documento novo ou alterado: apaga os trechos antigos antes de gravar os novos\ndelete from public.documentos\nwhere metadata->>'documento_id' in (select documento_id from public.documentos_pendentes);",
+        "options": {}
+      }
+    },
+    {
+      "name": "Buscar documentos pendentes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [480, 300],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "pRmKEElghDQOr8Tc", "name": "Postgres - Lumi" } },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select documento_id, documento, nivel, vendedor_id, conteudo, hash\nfrom public.documentos_pendentes\norder by documento_id;",
+        "options": {}
+      }
+    },
+    {
+      "name": "Tem documento para indexar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [720, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            {
+              "id": "tem-documento",
+              "leftValue": "={{ $json.documento_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Nada a reindexar",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [960, 520],
+      "parameters": {}
+    },
+    {
+      "name": "Gravar na base vetorial",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [960, 200],
+      "credentials": { "supabaseApi": { "id": "i3r4VHp9CKxOZeO3", "name": "Supabase account 2" } },
+      "parameters": {
+        "mode": "insert",
+        "tableName": { "__rl": true, "value": "documentos", "mode": "list", "cachedResultName": "documentos" },
+        "options": {}
+      }
+    },
+    {
+      "name": "Embeddings Gemini",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [880, 440],
+      "credentials": { "googlePalmApi": { "id": "JntbheBBLa4c7haB", "name": "Google Gemini(PaLM) Api account" } },
+      "parameters": { "modelName": "models/gemini-embedding-001" }
+    },
+    {
+      "name": "Preparar documento",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [1080, 440],
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.conteudo }}",
+        "textSplittingMode": "custom",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              { "name": "documento_id", "value": "={{ $json.documento_id }}" },
+              { "name": "documento", "value": "={{ $json.documento }}" },
+              { "name": "nivel", "value": "={{ $json.nivel }}" },
+              { "name": "vendedor_id", "value": "={{ $json.vendedor_id }}" }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Dividir em trechos",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [1160, 620],
+      "parameters": { "chunkSize": 900, "chunkOverlap": 120, "options": { "splitCode": "markdown" } }
+    },
+    {
+      "name": "Atualizar controle",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1320, 200],
+      "executeOnce": true,
+      "credentials": { "postgres": { "id": "pRmKEElghDQOr8Tc", "name": "Postgres - Lumi" } },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into public.documentos_indice (documento_id, hash, trechos, indexado_em)\nselect p.documento_id, p.hash,\n       (select count(*) from public.documentos d where d.metadata->>'documento_id' = p.documento_id),\n       now()\nfrom public.documentos_pendentes p\non conflict (documento_id) do update\n  set hash = excluded.hash, trechos = excluded.trechos, indexado_em = excluded.indexado_em\nreturning documento_id, trechos;",
+        "options": {}
+      }
+    },
+    {
+      "name": "Nota - o que este fluxo faz",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-60, -120],
+      "parameters": {
+        "width": 700,
+        "height": 380,
+        "color": 4,
+        "content": "## Indexar documentos\nTransforma os documentos de política em vetores para o agente buscar por significado.\n\nSó processa o que mudou: cada documento tem um hash (impressão digital do texto). A view `documentos_pendentes` mostra os documentos cujo hash é diferente do que foi indexado da última vez. Assim a cota gratuita do Gemini só é usada quando um texto muda.\n\n1. **Limpar trechos antigos**: apaga da base vetorial os trechos de documentos removidos ou alterados.\n2. **Buscar documentos pendentes**: lê o texto dos documentos novos ou alterados.\n3. **Tem documento para indexar?**: se nada mudou, o fluxo para aqui."
+      }
+    },
+    {
+      "name": "Nota - gravação",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [860, -120],
+      "parameters": {
+        "width": 620,
+        "height": 300,
+        "color": 5,
+        "content": "## Gravação na base vetorial\n- **Preparar documento**: pega o texto e anexa os metadados (id, nome do documento, nível e loja). O agente cita o campo `documento` e a busca filtra pela loja.\n- **Dividir em trechos**: corta o texto em pedaços de até 900 caracteres, respeitando os títulos do markdown, com 120 de sobreposição para não perder contexto na emenda.\n- **Embeddings Gemini**: transforma cada trecho em um vetor de 3072 números.\n- **Atualizar controle**: grava o hash e a quantidade de trechos de cada documento indexado."
+      }
+    }
+  ],
+  "connections": {
+    "Executar indexação": { "main": [[{ "node": "Limpar trechos antigos", "type": "main", "index": 0 }]] },
+    "Limpar trechos antigos": { "main": [[{ "node": "Buscar documentos pendentes", "type": "main", "index": 0 }]] },
+    "Buscar documentos pendentes": { "main": [[{ "node": "Tem documento para indexar?", "type": "main", "index": 0 }]] },
+    "Tem documento para indexar?": {
+      "main": [
+        [{ "node": "Gravar na base vetorial", "type": "main", "index": 0 }],
+        [{ "node": "Nada a reindexar", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gravar na base vetorial": { "main": [[{ "node": "Atualizar controle", "type": "main", "index": 0 }]] },
+    "Embeddings Gemini": { "ai_embedding": [[{ "node": "Gravar na base vetorial", "type": "ai_embedding", "index": 0 }]] },
+    "Preparar documento": { "ai_document": [[{ "node": "Gravar na base vetorial", "type": "ai_document", "index": 0 }]] },
+    "Dividir em trechos": { "ai_textSplitter": [[{ "node": "Preparar documento", "type": "ai_textSplitter", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

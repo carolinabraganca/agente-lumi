@@ -1,0 +1,10 @@
+# Chaves e segredos
+.env
+.env.*
+!.env.example
+
+# Arquivos temporários
+*.log
+node_modules/
+.DS_Store
+Thumbs.db
