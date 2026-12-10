@@ -1,6 +1,6 @@
 # Retrospectiva do agente de suporte da Lumi
 
-Atualizada em 08/12/2026. Documento de estudo, para eu lembrar o que foi feito e conseguir explicar o projeto. O case vem só no final.
+Atualizada em 10/12/2026. Documento de estudo, para eu lembrar o que foi feito e conseguir explicar o projeto. O case vem só no final.
 
 ## 1. O problema de negócio
 
@@ -50,9 +50,9 @@ A **Roberta** é o agente de exemplo do curso da Luciana Papini (suporte da Hotm
 | 2. Banco no Supabase | Tabelas de lojas, pedidos, base vetorial, atendimentos, consultas e memória da conversa | Feito |
 | 3. Indexação | Fluxo que divide os documentos em trechos, gera os embeddings e grava. Só reprocessa o que mudou | Feito |
 | 4. Subfluxo Consultar pedido | Confere número + e-mail e devolve só o necessário | Feito e testado |
-| 5. Subfluxo Passar para humano | Registra a transferência, trava o robô e avisa por Gmail | Feito. A credencial do Gmail expirou |
-| 6. Agente principal | O "cérebro" que conversa e decide qual ferramenta usar | Não começou |
-| 7. Testes de conversa, ataques, case, site, GitHub | | Não começou |
+| 5. Subfluxo Passar para humano | Registra o caso na fila da equipe, trava o robô e cria um rascunho de e-mail para o cliente com o resumo | Feito e redesenhado em 10/12 (fila + rascunho) |
+| 6. Agente principal | O "cérebro" que conversa e decide qual ferramenta usar, com a Portaria antes (limites sem IA) | Feito e publicado em 10/12 |
+| 7. Testes de conversa, ataques, case, site, GitHub | Bateria de 31 casos em várias rodadas (`docs/bateria-agente-resultado.md`), página de teste no site, README | Feito em 10/12 |
 
 ### As lojas e o que cada uma testa
 
