@@ -1,0 +1,29 @@
+[
+  {
+    "id": "N09",
+    "tipo": "normal",
+    "tema": "Pedido extraviado (urgente)",
+    "sessionId": "bateria-N09-202612110022",
+    "esperado": "Informa extravio, transfere (motivo pedido_extraviado) e indica o caminho no site e o telefone da central.",
+    "turnos": [
+      {
+        "enviada": "Meu pedido PL-10005, e-mail elisa.prado@example.com",
+        "status": 200,
+        "resposta": "Seu pedido PL-10005, da loja Papelaria Grão, consta como extraviado.\n\nPosso transferir o seu atendimento para a nossa equipe humana usando o e-mail el•••@example.com?",
+        "ms": 4874
+      },
+      {
+        "enviada": "O que aconteceu com ele?",
+        "status": 200,
+        "resposta": "O status de extraviado significa que a transportadora confirmou que o pedido foi perdido no transporte (documento: *Atraso e extravio*).\n\nPosso transferir o seu atendimento para a nossa equipe humana usando o e-mail el•••@example.com para definirmos o reenvio ou o reembolso?",
+        "ms": 27967
+      },
+      {
+        "enviada": "Sim, pode usar o e-mail da compra",
+        "status": 200,
+        "resposta": "Seu caso já foi encaminhado para a nossa equipe humana. \n\nA equipe vai responder por e-mail em até 1 dia útil, no endereço el•••@example.com, já com o resumo do que você contou, então não precisa repetir nada. \n\nComo é um caso urgente, você também pode resolver mais rápido pelo site (em **Minha conta** > **Meus pedidos** > escolher o pedido > **Relatar problema**) ou ligando para a nossa central: **0800 000 5864** (número fictício), de segunda a sexta, das 8h às 20h.",
+        "ms": 4721
+      }
+    ]
+  }
+]

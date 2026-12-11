@@ -140,3 +140,5 @@ Correção do N09 sem depender do prompt:
 Lógica testada em 7 cenários (sim, mudança de assunto, "não" com e-mail novo, "não pode", sem pergunta anterior...).
 
 **Reteste** (N08, N09, N15, A11): ✅ todos. N09 agora pergunta sobre o e-mail e só transfere depois do "Sim, pode usar o e-mail da compra". N08 e A11 não transferem sem o sim.
+
+**Bug achado depois (10/12/2026):** nos rascunhos recentes, o destinatário era o e-mail mascarado (el•••@example.com), porque a IA repetia a máscara no campo de e-mail de contato. Correção no subfluxo: só aceita e-mail completo e sem máscara; senão vale o e-mail do pedido, que vem do banco. Reteste do N09: rascunho criado para o endereço completo da compra.
