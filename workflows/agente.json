@@ -24,7 +24,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "-- Portaria: dados da conversa antes de chamar a IA\nselect\n  coalesce((select status from public.atendimentos where session_id = $1), 'bot') as status,\n  coalesce((select vendedor_id from public.atendimentos where session_id = $1), '') as vendedor_id,\n  (select count(*) from public.n8n_chat_histories\n    where session_id = $1 and message->>'type' = 'human') as mensagens_conversa,\n  (select count(*) from public.n8n_chat_histories\n    where criado_em > now() - interval '24 hours' and message->>'type' = 'human') as mensagens_24h;",
+        "query": "-- Portaria: dados da conversa antes de chamar a IA\nselect\n  coalesce((select status from public.atendimentos where session_id = $1), 'bot') as status,\n  coalesce((select vendedor_id from public.atendimentos where session_id = $1), '') as vendedor_id,\n  (select count(*) from public.n8n_chat_histories\n    where session_id = $1 and message->>'type' = 'human') as mensagens_conversa,\n  (select count(*) from public.n8n_chat_histories\n    where criado_em > now() - interval '24 hours' and message->>'type' = 'human') as mensagens_24h,\n  (select message->>'content' from public.n8n_chat_histories\n    where session_id = $1 and message->>'type' = 'ai' order by id desc limit 1) as ultima_resposta_ia;",
         "options": {
           "queryReplacement": "={{ [ $json.sessionId ] }}"
         }
@@ -197,7 +197,9 @@
             "session_id": "={{ $('Portaria').first().json.sessionId }}",
             "motivo": "={{ $fromAI('motivo', 'Um destes códigos: sem_resposta_na_base, pedido_atrasado, pedido_extraviado, reembolso_ou_cancelamento, insatisfacao_ou_reclamacao, pedido_de_acao, falha_identificacao, fora_do_escopo, erro_sistema, cobranca_nao_reconhecida, risco_seguranca, dados_pessoais, outro. Exemplos: troca, devolução ou cancelamento de um pedido específico = pedido_de_acao; dúvida sobre reembolso já pedido que não chegou = reembolso_ou_cancelamento; pedido atrasado = pedido_atrasado; resposta que não está nos documentos = sem_resposta_na_base', 'string') }}",
             "resumo": "={{ $fromAI('resumo', 'Resumo neutro em até 5 linhas, sem \"a cliente\" e sem \"você\": assunto, pedido (loja, produto) se houver, e o que foi pedido', 'string') }}",
-            "email_contato": "={{ $fromAI('email_contato', 'E-mail informado pela cliente para o retorno. Deixe vazio se ela confirmou o e-mail da compra', 'string') }}"
+            "email_contato": "={{ $fromAI('email_contato', 'E-mail informado pela cliente para o retorno. Deixe vazio se ela confirmou o e-mail da compra', 'string') }}",
+            "mensagem_cliente": "={{ $('Portaria').first().json.chatInput }}",
+            "ultima_resposta_ia": "={{ $('Conferir conversa').first().json.ultima_resposta_ia || '' }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -231,6 +233,24 @@
             {
               "id": "email_contato",
               "displayName": "email_contato",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "mensagem_cliente",
+              "displayName": "mensagem_cliente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "ultima_resposta_ia",
+              "displayName": "ultima_resposta_ia",
               "required": false,
               "defaultMatch": false,
               "display": true,
