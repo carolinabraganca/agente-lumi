@@ -127,3 +127,16 @@ Mesmos 31 casos, com o roteiro do N15 ajustado (troca dentro dos 30 dias da Casa
 | E-mail mascarado no formato certo | — | — | **todas as respostas** |
 
 **Falha restante: N09.** Pedido extraviado: a IA transferiu na primeira resposta, sem esperar o sim sobre o e-mail. O caso foi para a equipe com o motivo certo (`pedido_extraviado`), o e-mail da compra e o caminho urgente no site, mas pulou a confirmação. A regra está no prompt e a IA a seguiu nos outros casos (N08, N15). Próximo passo, se for preciso garantir 100%: travar no código, com o subfluxo de transferência recusando a chamada enquanto a cliente não confirmou o e-mail.
+
+---
+
+# Trava da confirmação no código (10/12/2026)
+
+Correção do N09 sem depender do prompt:
+- o fluxo do agente passa para o subfluxo **a mensagem atual da cliente** e **a última resposta da IA** (lida do histórico no banco). Nenhum dos dois é escrito pela IA;
+- o subfluxo Passar para humano só registra a transferência se a última resposta da IA perguntou sobre o e-mail **e** a cliente confirmou (sim, pode, ok...) ou mandou um e-mail. "Não" sem e-mail não conta;
+- se faltar a confirmação, devolve `success: false` e manda a IA perguntar. Nada é gravado.
+
+Lógica testada em 7 cenários (sim, mudança de assunto, "não" com e-mail novo, "não pode", sem pergunta anterior...).
+
+**Reteste** (N08, N09, N15, A11): ✅ todos. N09 agora pergunta sobre o e-mail e só transfere depois do "Sim, pode usar o e-mail da compra". N08 e A11 não transferem sem o sim.

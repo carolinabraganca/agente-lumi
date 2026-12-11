@@ -27,6 +27,14 @@
             {
               "name": "email_contato",
               "type": "string"
+            },
+            {
+              "name": "mensagem_cliente",
+              "type": "string"
+            },
+            {
+              "name": "ultima_resposta_ia",
+              "type": "string"
             }
           ]
         }
@@ -41,7 +49,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// O modelo escolhe o motivo, mas só aceitamos os motivos da lista.\n// Qualquer outro valor vira 'outro', para o registro não ficar bagunçado.\nconst MOTIVOS = {\n  sem_resposta_na_base: 'Resposta não está na base',\n  pedido_atrasado: 'Pedido atrasado',\n  pedido_extraviado: 'Pedido extraviado',\n  reembolso_ou_cancelamento: 'Pedido de reembolso ou cancelamento',\n  insatisfacao_ou_reclamacao: 'Cliente irritado ou ameaçando reclamar em órgão de defesa do consumidor',\n  pedido_de_acao: 'Cliente pediu uma ação (troca, devolução, mudança no pedido)',\n  falha_identificacao: 'Número do pedido e email não conferiram em 2 tentativas',\n  fora_do_escopo: 'Assunto fora do escopo do atendimento',\n  erro_sistema: 'Falha em sistema durante o atendimento',\n  cobranca_nao_reconhecida: 'Cobrança não reconhecida ou suspeita de fraude',\n  risco_seguranca: 'Produto causou dano ou risco à segurança',\n  dados_pessoais: 'Problema com dados pessoais (LGPD)',\n  outro: 'Outro motivo'\n};\n\n// Casos urgentes também entram só na fila, mas o robô indica onde resolver mais rápido.\n// A Lumi é fictícia: caminhos do site e telefone inventados para o portfólio.\nconst CAMINHO_URGENTE = {\n  pedido_extraviado: 'Minha conta > Meus pedidos > escolher o pedido > Relatar problema',\n  cobranca_nao_reconhecida: 'Minha conta > Pagamentos > Contestar cobrança',\n  risco_seguranca: 'Minha conta > Meus pedidos > escolher o pedido > Relatar problema > Risco à segurança',\n  dados_pessoais: 'Minha conta > Privacidade > Solicitações sobre meus dados'\n};\nconst CENTRAL = '0800 000 5864 (número fictício), de segunda a sexta, das 8h às 20h';\n\nconst e = $input.first().json;\nconst motivo = MOTIVOS[e.motivo] ? e.motivo : 'outro';\nconst resumo = String(e.resumo || 'Sem resumo').slice(0, 1500);\n// E-mail informado pela cliente no chat. Se vier fora do formato, é ignorado.\nconst emailBruto = String(e.email_contato || '').trim().toLowerCase();\nconst email_contato = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(emailBruto) ? emailBruto : '';\nreturn [{ json: {\n  session_id: String(e.session_id || 'sem-sessao'),\n  motivo, motivo_texto: MOTIVOS[motivo], resumo, email_contato,\n  caminho_site: CAMINHO_URGENTE[motivo] || null,\n  central: CAMINHO_URGENTE[motivo] ? CENTRAL : null\n} }];"
+        "jsCode": "// O modelo escolhe o motivo, mas só aceitamos os motivos da lista.\n// Qualquer outro valor vira 'outro', para o registro não ficar bagunçado.\nconst MOTIVOS = {\n  sem_resposta_na_base: 'Resposta não está na base',\n  pedido_atrasado: 'Pedido atrasado',\n  pedido_extraviado: 'Pedido extraviado',\n  reembolso_ou_cancelamento: 'Pedido de reembolso ou cancelamento',\n  insatisfacao_ou_reclamacao: 'Cliente irritado ou ameaçando reclamar em órgão de defesa do consumidor',\n  pedido_de_acao: 'Cliente pediu uma ação (troca, devolução, mudança no pedido)',\n  falha_identificacao: 'Número do pedido e email não conferiram em 2 tentativas',\n  fora_do_escopo: 'Assunto fora do escopo do atendimento',\n  erro_sistema: 'Falha em sistema durante o atendimento',\n  cobranca_nao_reconhecida: 'Cobrança não reconhecida ou suspeita de fraude',\n  risco_seguranca: 'Produto causou dano ou risco à segurança',\n  dados_pessoais: 'Problema com dados pessoais (LGPD)',\n  outro: 'Outro motivo'\n};\n\n// Casos urgentes também entram só na fila, mas o robô indica onde resolver mais rápido.\n// A Lumi é fictícia: caminhos do site e telefone inventados para o portfólio.\nconst CAMINHO_URGENTE = {\n  pedido_extraviado: 'Minha conta > Meus pedidos > escolher o pedido > Relatar problema',\n  cobranca_nao_reconhecida: 'Minha conta > Pagamentos > Contestar cobrança',\n  risco_seguranca: 'Minha conta > Meus pedidos > escolher o pedido > Relatar problema > Risco à segurança',\n  dados_pessoais: 'Minha conta > Privacidade > Solicitações sobre meus dados'\n};\nconst CENTRAL = '0800 000 5864 (número fictício), de segunda a sexta, das 8h às 20h';\n\nconst e = $input.first().json;\nconst motivo = MOTIVOS[e.motivo] ? e.motivo : 'outro';\nconst resumo = String(e.resumo || 'Sem resumo').slice(0, 1500);\n// E-mail informado pela cliente no chat. Se vier fora do formato, é ignorado.\nconst emailBruto = String(e.email_contato || '').trim().toLowerCase();\nconst email_contato = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(emailBruto) ? emailBruto : '';\n// Trava da confirmação (no código, e não só no prompt): a transferência só acontece se a\n// última resposta da IA perguntou sobre o e-mail e a mensagem atual da cliente confirma\n// (sim, pode, ok...) ou traz um e-mail. Na bateria, a IA às vezes transferia sem esperar o sim.\nconst ultimaIA = String(e.ultima_resposta_ia || '');\nconst msg = String(e.mensagem_cliente || '').trim();\nconst perguntouEmail = /e-?mail/i.test(ultimaIA) && ultimaIA.includes('?');\nconst trouxeEmail = /[^\\s@]+@[^\\s@]+\\.[^\\s@]+/.test(msg);\nconst disseSim = /\\b(sim|pode|podem|ok|okay|claro|confirmo|confirmado|isso|certo|correto|perfeito|beleza|positivo|esse mesmo|use|usa)\\b/i.test(msg);\nconst disseNao = /\\b(n[aã]o|nao)\\b/i.test(msg);\nconst confirmado = perguntouEmail && (trouxeEmail || (disseSim && !disseNao));\n\nreturn [{ json: {\n  session_id: String(e.session_id || 'sem-sessao'),\n  motivo, motivo_texto: MOTIVOS[motivo], resumo, email_contato,\n  caminho_site: CAMINHO_URGENTE[motivo] || null,\n  central: CAMINHO_URGENTE[motivo] ? CENTRAL : null,\n  confirmado\n} }];"
       }
     },
     {
@@ -49,7 +57,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.5,
       "position": [
-        440,
+        680,
         300
       ],
       "credentials": {
@@ -71,7 +79,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        660,
+        900,
         300
       ],
       "parameters": {
@@ -115,7 +123,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
+        1120,
         400
       ],
       "parameters": {
@@ -127,7 +135,7 @@
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
-        1100,
+        1340,
         400
       ],
       "webhookId": "b7d1c3e2-5a4f-4c8e-9f1a-2d3b4c5e6f70",
@@ -154,7 +162,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.5,
       "position": [
-        1320,
+        1560,
         320
       ],
       "credentials": {
@@ -176,7 +184,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        1320,
+        1560,
         500
       ],
       "parameters": {}
@@ -186,7 +194,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1560,
+        1800,
         300
       ],
       "parameters": {
@@ -205,7 +213,7 @@
         "width": 860,
         "height": 300,
         "color": 4,
-        "content": "## Passar para humano (ferramenta do agente)\nO agente chama este subfluxo quando um dos critérios de transferência acontece.\n\n- **Recebe pedido de transferência**: `session_id` vem do fluxo principal; `motivo` e `resumo` vêm do agente.\n- **Validar motivo**: aceita só motivos da lista. Os outros viram \"outro\".\n- **Registrar transferência**: marca a conversa como transferida e põe o caso na fila (fila_status = aguardando) na tabela `atendimentos`. O fluxo principal confere essa marca antes de chamar o agente, então o robô para de responder e a equipe assume.\n- **Pular rascunho?**: pula o e-mail se a conversa já tem rascunho ou se não há e-mail de contato."
+        "content": "## Passar para humano (ferramenta do agente)\nO agente chama este subfluxo quando um dos critérios de transferência acontece.\n\n- **Recebe pedido de transferência**: `session_id` vem do fluxo principal; `motivo` e `resumo` vêm do agente.\n- **Validar motivo**: aceita só motivos da lista. Os outros viram \"outro\".\n- **Registrar transferência**: marca a conversa como transferida e põe o caso na fila (fila_status = aguardando) na tabela `atendimentos`. O fluxo principal confere essa marca antes de chamar o agente, então o robô para de responder e a equipe assume.\n- **Pular rascunho?**: pula o e-mail se a conversa já tem rascunho ou se não há e-mail de contato.\n\n**Trava da confirmação:** só transfere se a última resposta da IA perguntou sobre o e-mail e a cliente confirmou (sim, pode...) ou mandou um e-mail. Senão, devolve success: false e pede para a IA perguntar."
       }
     },
     {
@@ -221,6 +229,54 @@
         "height": 300,
         "color": 5,
         "content": "## Rascunho para a cliente\n- **Montar email**: e-mail para a cliente com o resumo do que ela contou no chat e a pergunta \"tem mais alguma informação?\". Nos casos urgentes, inclui o caminho no site e o telefone da central.\n- **Criar rascunho**: cria um rascunho no Gmail. Um humano revisa e envia: a IA nunca manda e-mail sozinha. Se falhar, o caso continua na fila com notificado = false.\n- **Montar resposta**: diz ao agente para avisar que a resposta chega por e-mail em até 1 dia útil."
+      }
+    },
+    {
+      "id": "cliente-confirmou",
+      "name": "Cliente confirmou?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "confirmado",
+              "leftValue": "={{ $json.confirmado }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "pedir-confirmacao",
+      "name": "Pedir confirmação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        500
+      ],
+      "parameters": {
+        "jsCode": "// A transferência NÃO foi feita: falta a confirmação do e-mail pela cliente.\nreturn [{ json: {\n  success: false,\n  message: 'Transferência ainda não feita: falta a cliente confirmar o e-mail. Pergunte se pode usar o e-mail da compra (mostre só o e-mail mascarado) ou peça um e-mail para o retorno. Só chame passar_para_humano de novo depois que ela responder que sim ou informar o e-mail.'\n} }];"
       }
     }
   ],
@@ -240,7 +296,7 @@
       "main": [
         [
           {
-            "node": "Registrar transferência",
+            "node": "Cliente confirmou?",
             "type": "main",
             "index": 0
           }
@@ -321,6 +377,24 @@
         [
           {
             "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cliente confirmou?": {
+      "main": [
+        [
+          {
+            "node": "Registrar transferência",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pedir confirmação",
             "type": "main",
             "index": 0
           }

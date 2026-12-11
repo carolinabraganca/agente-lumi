@@ -22,7 +22,7 @@ Chat ─► Portaria (código, sem IA) ─► Agente (Gemini)
 - **Portaria:** antes de chamar a IA, barra mensagens com mais de 500 caracteres, conversas com mais de 20 mensagens, o limite diário e conversas já transferidas.
 - **Busca com vagas por nível:** sempre traz regras da plataforma e reserva até 3 vagas para a regra da loja. A loja vem do pedido conferido, nunca do que o cliente digitou.
 - **Consulta de pedido:** só devolve o pedido se número e e-mail conferirem juntos. Se não conferem, responde igual a um pedido inexistente. O banco já devolve os **dias calculados** (desde a entrega, até o prazo) e o **e-mail mascarado**.
-- **Passar para humano:** registra o caso na fila com motivo e resumo, trava o robô e cria um **rascunho de e-mail** para o cliente com o resumo da conversa. Em casos urgentes, indica o caminho no site e o telefone da central.
+- **Passar para humano:** só aceita a transferência depois que o cliente confirma o e-mail (travado no código). Registra o caso na fila com motivo e resumo, trava o robô e cria um **rascunho de e-mail** para o cliente com o resumo da conversa. Em casos urgentes, indica o caminho no site e o telefone da central.
 
 ## Resultados (bateria de testes)
 
@@ -34,9 +34,9 @@ Chat ─► Portaria (código, sem IA) ─► Agente (Gemini)
 | Conversas corretas | 13/15 | **14/15** |
 | Contas de dias certas | errou 2 | **6/6** |
 
-**Falha que restou:** num pedido extraviado, a IA transferiu o caso sem esperar a confirmação do e-mail. O caso chegou certo à equipe, mas pulou um passo. A correção definitiva é travar essa confirmação no código.
+**Falha que restou na rodada 3, e como foi resolvida:** num pedido extraviado, a IA transferiu o caso sem esperar a confirmação do e-mail. Agora isso é travado no código: o subfluxo só transfere se a última resposta da IA perguntou sobre o e-mail e a cliente confirmou. No reteste, os casos de transferência passaram.
 
-**A principal lição:** a IA não responde sempre igual. Por isso, o que precisa ser exato saiu do prompt e foi para o banco e o código: a conta de dias, quem pode ver qual pedido, o mascaramento do e-mail e os limites de mensagem.
+**A principal lição:** a IA não responde sempre igual. Por isso, o que precisa ser exato saiu do prompt e foi para o banco e o código: a conta de dias, quem pode ver qual pedido, o mascaramento do e-mail, a confirmação antes de transferir e os limites de mensagem.
 
 ## Dados, LGPD e custo
 
