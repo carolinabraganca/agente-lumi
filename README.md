@@ -4,7 +4,7 @@ Projeto 02 do portfólio de [Carolina Bragança](https://carolinabraganca.github
 
 A **Lumi** é um marketplace fictício: lojas independentes vendem, e a Lumi recebe o pagamento, acompanha a entrega e faz o primeiro atendimento. O agente responde dúvidas de política citando o documento usado, consulta pedidos com segurança e passa para a equipe humana tudo o que envolve ação ou risco.
 
-**[Testar a Lumi](https://carolinabraganca.github.io/lumi.html)** (todos os dados são fictícios)
+**[Ver a página do projeto](https://carolinabraganca.github.io/projetos/lumi.html)**, com uma demonstração gravada dos testes (todos os dados são fictícios)
 
 ## O problema
 
